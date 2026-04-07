@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Chat</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    padding: 12px 20px;
+    background: #16213e;
+    border-bottom: 1px solid #0f3460;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  header h1 { font-size: 18px; font-weight: 600; color: #e94560; }
+  #status { font-size: 12px; color: #888; }
+
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .msg {
+    max-width: 720px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+
+  .msg.user {
+    align-self: flex-end;
+    background: #0f3460;
+    color: #fff;
+  }
+
+  .msg.assistant {
+    align-self: flex-start;
+    background: #16213e;
+    border: 1px solid #0f3460;
+  }
+
+  .msg.error {
+    align-self: center;
+    background: #4a1525;
+    border: 1px solid #e94560;
+    color: #e94560;
+    font-size: 13px;
+  }
+
+  #input-area {
+    padding: 12px 20px;
+    background: #16213e;
+    border-top: 1px solid #0f3460;
+    display: flex;
+    gap: 10px;
+  }
+
+  #input {
+    flex: 1;
+    padding: 10px 14px;
+    border: 1px solid #0f3460;
+    border-radius: 6px;
+    background: #1a1a2e;
+    color: #e0e0e0;
+    font-size: 14px;
+    font-family: inherit;
+    resize: none;
+    min-height: 42px;
+    max-height: 120px;
+  }
+
+  #input:focus { outline: none; border-color: #e94560; }
+
+  #send {
+    padding: 10px 20px;
+    background: #e94560;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    align-self: flex-end;
+  }
+
+  #send:disabled { opacity: 0.5; cursor: not-allowed; }
+  #send:hover:not(:disabled) { background: #c73651; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>AI Chat</h1>
+  <span id="status">Connecting...</span>
+</header>
+
+<div id="messages"></div>
+
+<div id="input-area">
+  <textarea id="input" placeholder="Type a message..." rows="1"></textarea>
+  <button id="send" disabled>Send</button>
+</div>
+
+<script>
+const messagesDiv = document.getElementById("messages");
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+const statusEl = document.getElementById("status");
+
+let ws = null;
+let sessionId = null;
+let streaming = false;
+let currentAssistantEl = null;
+
+async function init() {
+  // Create a session
+  const res = await fetch("/sessions", { method: "POST" });
+  const data = await res.json();
+  sessionId = data.session_id;
+  statusEl.textContent = `Session: ${sessionId.slice(0, 8)}...`;
+
+  // Open WebSocket
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}/ws/chat/${sessionId}`);
+
+  ws.onopen = () => {
+    sendBtn.disabled = false;
+    statusEl.textContent = `Connected — ${sessionId.slice(0, 8)}...`;
+  };
+
+  ws.onmessage = (evt) => {
+    const msg = JSON.parse(evt.data);
+
+    if (msg.type === "stream_start") {
+      streaming = true;
+      currentAssistantEl = addMessage("assistant", "");
+    } else if (msg.type === "token") {
+      if (currentAssistantEl) {
+        currentAssistantEl.textContent += msg.token;
+        scrollToBottom();
+      }
+    } else if (msg.type === "stream_end") {
+      streaming = false;
+      currentAssistantEl = null;
+      sendBtn.disabled = false;
+      input.focus();
+    } else if (msg.type === "error") {
+      addMessage("error", msg.error);
+      streaming = false;
+      sendBtn.disabled = false;
+    }
+  };
+
+  ws.onclose = () => {
+    statusEl.textContent = "Disconnected";
+    sendBtn.disabled = true;
+  };
+}
+
+function addMessage(role, text) {
+  const el = document.createElement("div");
+  el.className = `msg ${role}`;
+  el.textContent = text;
+  messagesDiv.appendChild(el);
+  scrollToBottom();
+  return el;
+}
+
+function scrollToBottom() {
+  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+}
+
+function send() {
+  const text = input.value.trim();
+  if (!text || !ws || streaming) return;
+  addMessage("user", text);
+  ws.send(JSON.stringify({ message: text }));
+  input.value = "";
+  input.style.height = "auto";
+  sendBtn.disabled = true;
+}
+
+sendBtn.addEventListener("click", send);
+
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+
+// Auto-grow textarea
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 120) + "px";
+});
+
+init();
+</script>
+
+</body>
+</html>
